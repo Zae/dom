@@ -70,6 +70,12 @@ class DomElement implements DomElementInterface
             throw new Exception('Empty string supplied as input');
         }
 
+        // Older libxml versions make the first element the parent of its siblings with NOIMPLIED.
+        $isFragment = preg_match('/^\s*(?:<!--.*?-->\s*)*+<(?!(?:html|head|body)\b)[a-z]/is', $string) === 1;
+        if ($isFragment) {
+            $string = '<div>' . $string . '</div>';
+        }
+
         $use_errors = libxml_use_internal_errors(true);
         /** @psalm-suppress ArgumentTypeCoercion */
         $this->DOMDocument->loadHTML(
@@ -77,6 +83,14 @@ class DomElement implements DomElementInterface
             LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
         );
         libxml_use_internal_errors($use_errors);
+
+        if ($isFragment && $this->DOMDocument->documentElement !== null) {
+            $wrapper = $this->DOMDocument->documentElement;
+            while ($wrapper->firstChild !== null) {
+                $this->DOMDocument->insertBefore($wrapper->firstChild, $wrapper);
+            }
+            $this->DOMDocument->removeChild($wrapper);
+        }
 
         return $this;
     }
@@ -107,9 +121,10 @@ class DomElement implements DomElementInterface
      */
     public function find(string $selector): DomCollection
     {
-        return $this->findxPath(
-            $this->selectorConverter->toXPath($selector)
-        );
+        // SimpleXML starts at the first element, so document queries need an absolute path.
+        $prefix = $this->DOMDocument instanceof DOMDocument ? '/descendant-or-self::' : 'descendant-or-self::';
+
+        return $this->findxPath($this->selectorConverter->toXPath($selector, $prefix));
     }
 
     /**
